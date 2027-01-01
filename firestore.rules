@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['username'])
+        && getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.username)).data.uid == uid;
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['photo'])
+        && request.resource.data.photo is string;
+      match /devices/{token} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+      match /blocked/{other} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+    }
+    match /usernames/{name} {
+      allow get: if signedIn();
+      allow create: if signedIn() && name.matches('^[a-z0-9_]{3,20}$')
+        && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.username == name;
+    }
+    function blocked(a, b) { return exists(/databases/$(database)/documents/users/$(a)/blocked/$(b)); }
+    match /calls/{id} {
+      allow read: if signedIn() && (request.auth.uid in resource.data.members || request.auth.uid == resource.data.callee);
+      allow create: if signedIn() && request.resource.data.caller == request.auth.uid
+        && request.resource.data.members == [request.resource.data.caller, request.resource.data.callee]
+        && request.resource.data.status == 'ringing'
+        && !blocked(request.resource.data.caller, request.resource.data.callee)
+        && !blocked(request.resource.data.callee, request.resource.data.caller);
+      allow update: if signedIn() && request.auth.uid in resource.data.members
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['offer','answer','status','answeredAt','endedAt']);
+      match /candidates/{c} {
+        allow read, create: if signedIn()
+          && request.auth.uid in get(/databases/$(database)/documents/calls/$(id)).data.members;
+      }
+    }
+    match /groups/{g} {
+      function admin() { return signedIn() && request.auth.uid in resource.data.admins; }
+      function member() { return signedIn() && request.auth.uid in resource.data.members; }
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      allow read: if member();
+      allow create: if signedIn() && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.admins == [request.auth.uid];
+      allow update: if admin()
+        || (member() && changed().hasOnly(['members','admins'])
+            && request.resource.data.members == resource.data.members.removeAll([request.auth.uid])
+            && request.resource.data.admins == resource.data.admins.removeAll([request.auth.uid]))
+        || (member() && changed().hasOnly(['last','updatedAt']) && !resource.data.adminsOnly);
+
+      match /messages/{id} {
+        function group() { return get(/databases/$(database)/documents/groups/$(g)).data; }
+        allow read: if signedIn() && request.auth.uid in group().members;
+        allow create: if signedIn() && request.auth.uid in group().members
+          && (!group().adminsOnly || request.auth.uid in group().admins)
+          && request.resource.data.keys().hasOnly(['sender','name','text','at'])
+          && request.resource.data.sender == request.auth.uid
+          && request.resource.data.name == group().names[request.auth.uid]
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 4000
+          && request.resource.data.at == request.time;
+      }
+    }
+    match /chats/{chatId} {
+      function inChat() { return signedIn() && request.auth.uid in chatId.split('_'); }
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+      allow create, update: if inChat()
+        && !blocked(chatId.split('_')[0], chatId.split('_')[1])
+        && !blocked(chatId.split('_')[1], chatId.split('_')[0])
+        && request.resource.data.members == chatId.split('_')
+        && request.resource.data.members.size() == 2;
+
+      match /messages/{id} {
+        allow read: if inChat();
+        allow create: if inChat()
+          && request.resource.data.keys().hasOnly(['sender','text','at','read','image','file','kind'])
+          && (!('file' in request.resource.data) || request.resource.data.file is string)
+          && !blocked(chatId.split('_')[0], chatId.split('_')[1])
+          && !blocked(chatId.split('_')[1], chatId.split('_')[0])
+          && (!('image' in request.resource.data) || request.resource.data.image is string)
+          && request.resource.data.sender == request.auth.uid
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.at == request.time
+          && request.resource.data.read == false;
+        allow update: if inChat() && resource.data.sender != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read == true;
+      }
+    }
+  }
+}
