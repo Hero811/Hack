@@ -28,7 +28,13 @@ jobs:
           echo "${{ secrets.GOOGLE_SERVICES_JSON }}" > app/google-services.json
 
       - name: Build Debug APK
-        run: gradle assembleDebug -PGOOGLE_SERVICES_JSON_PATH=app/google-services.json
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew :app:assembleDebug -PGOOGLE_SERVICES_JSON_PATH=app/google-services.json
+          else
+            gradle :app:assembleDebug -PGOOGLE_SERVICES_JSON_PATH=app/google-services.json
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
