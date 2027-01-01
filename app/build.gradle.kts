@@ -7,11 +7,11 @@ plugins {
 }
 
 android {
-    namespace = "app.lantern"
+   namespace = "com.YouMe.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.lantern"
+        applicationId = "com.YouMe.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
